@@ -56,22 +56,26 @@ public class CaptureService extends Service {
     double gapC = -1;
 
     // ---------------- MY LIST (চার্ট) পড়ার অংশ ----------------
-    // সব মান ক্যাপচার ছবির স্কেলে (পুরো স্ক্রিনের অর্ধেক)।
-    // স্ক্রিনশটে আইকনের কেন্দ্র: y≈430, x≈223/345/465/587/708, SALE≈868 (পূর্ণ স্কেল)
-    static final int LIST_Y = 215;
-    static final int[] SLOT_X = {111, 172, 232, 293, 354, 434};
-    static final int NSLOT = 6;          // শেষটা (৫ নম্বর) SALE ট্যাগ, সবসময় চাই
-    static final int NBK = 18;           // হিউ বাকেট
-    static final int BADGE_DX = 18;      // সবুজ সংখ্যা-ব্যাজ আইকনের ডানে-উপরে
+    // মান ক্যাপচার ছবির স্কেলে (পুরো স্ক্রিনের অর্ধেক)।
+    // বট নিজেই চার্টের সবুজ ব্যাজ ও আইকন খুঁজে নেয়।
+    static final int LIST_Y = 215;               // ব্যাজ না পেলে ডিফল্ট সারি
+    static final int SC_X0 = 76, SC_X1 = 464;    // চার্ট কার্ডের ভেতরের চওড়া
+    static final int SC_Y0 = 150, SC_Y1 = 262;   // ব্যাজ খোঁজার উচ্চতা
+    static final int MAXS = 10;
+    static final int NBK = 18;                   // হিউ বাকেট
+    static final int BADGE_DX = 18;              // ব্যাজ আইকনের ডানে-উপরে
     static final int BADGE_DY = -18;
-    static final float MIN_SIM = 0.50f;  // এর নিচে মিল হলে ধরব না
+    static final float MIN_SIM = 0.50f;          // এর নিচে মিল হলে ধরব না
 
-    float[][] slotSig = new float[NSLOT][];
-    boolean[] need = new boolean[NSLOT];
+    float[][] slotSig = new float[MAXS][];
+    boolean[] need = new boolean[MAXS];
+    int nSlots = 0;
     int nNeed = 0;
+    int nBadge = 0;
     int frameNo = 0;
     int lastSlot = -1;
     float lastSim = 0;
+    int imgW = 0, imgH = 0;
     final float[] hsv = new float[3];
 
     @Override
@@ -215,48 +219,157 @@ public class CaptureService extends Service {
         return s;
     }
 
-    // (cx, cy) এ সবুজ গোল সংখ্যা-ব্যাজ আছে কি না
-    boolean badge(ByteBuffer buf, int rs, int ps, int cx, int cy) {
-        int c = 0;
+    void readList(ByteBuffer buf, int rs, int ps) {
 
-        for (int dy = -6; dy <= 6; dy += 2) {
-            for (int dx = -6; dx <= 6; dx += 2) {
+        final int gw2 = (SC_X1 - SC_X0) / 2;
+        final int gh2 = (SC_Y1 - SC_Y0) / 2;
 
-                int x = cx + dx;
-                int y = cy + dy;
+        // ১) সবুজ পিক্সেলের গ্রিড
+        boolean[] gr = new boolean[gw2 * gh2];
 
-                if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        for (int j = 0; j < gh2; j++) {
+            for (int i = 0; i < gw2; i++) {
+                int o = (SC_Y0 + j * 2) * rs + (SC_X0 + i * 2) * ps;
+                int r = buf.get(o) & 0xff;
+                int g = buf.get(o + 1) & 0xff;
+                int b = buf.get(o + 2) & 0xff;
+                gr[j * gw2 + i] = g > 110 && g - r > 60 && g - b > 30;
+            }
+        }
+
+        // ২) বড় সবুজ গোল = সংখ্যা-ব্যাজ (ছোট সবুজ ডাঁটা বাদ যায়)
+        int[] cxs = new int[MAXS], cys = new int[MAXS], cc = new int[MAXS];
+        int nbd = 0;
+
+        for (int j = 6; j < gh2 - 6; j++) {
+            for (int i = 6; i < gw2 - 6; i++) {
+
+                int c = 0;
+                for (int dj = -6; dj <= 6; dj++)
+                    for (int di = -6; di <= 6; di++)
+                        if (gr[(j + dj) * gw2 + i + di]) c++;
+
+                if (c < 30) continue;
+
+                int x = SC_X0 + i * 2;
+                int y = SC_Y0 + j * 2;
+
+                int m = -1;
+                for (int k = 0; k < nbd; k++) {
+                    if (Math.abs(cxs[k] - x) < 18
+                            && Math.abs(cys[k] - y) < 18) {
+                        m = k;
+                        break;
+                    }
+                }
+
+                if (m >= 0) {
+                    if (c > cc[m]) {
+                        cxs[m] = x;
+                        cys[m] = y;
+                        cc[m] = c;
+                    }
+                } else if (nbd < MAXS) {
+                    cxs[nbd] = x;
+                    cys[nbd] = y;
+                    cc[nbd] = c;
+                    nbd++;
+                }
+            }
+        }
+
+        nBadge = nbd;
+
+        // ৩) আইকনের সারির y
+        int rowY = LIST_Y;
+        if (nbd > 0) {
+            int sy = 0;
+            for (int k = 0; k < nbd; k++) sy += cys[k];
+            rowY = sy / nbd - BADGE_DY;
+        }
+
+        // ৪) সারি ধরে রঙিন কলামের ঝাঁক = এক একটা আইকন
+        int[] s0 = new int[MAXS], e0 = new int[MAXS];
+        int nr = 0;
+        boolean in = false;
+        int start = 0, lastX = 0, gap = 0;
+
+        for (int x = SC_X0; x <= SC_X1; x += 2) {
+
+            int c = 0;
+
+            for (int y = rowY - 22; y <= rowY + 22; y += 2) {
+
+                boolean nearB = false;
+                for (int k = 0; k < nbd; k++) {
+                    if (Math.abs(x - cxs[k]) <= 14
+                            && Math.abs(y - cys[k]) <= 14) {
+                        nearB = true;
+                        break;
+                    }
+                }
+                if (nearB) continue;
 
                 int o = y * rs + x * ps;
-
                 int r = buf.get(o) & 0xff;
                 int g = buf.get(o + 1) & 0xff;
                 int b = buf.get(o + 2) & 0xff;
 
-                if (g > 110 && g - r > 50 && g - b > 20) c++;
+                Color.RGBToHSV(r, g, b, hsv);
+
+                if (hsv[1] >= 0.28f && hsv[2] >= 0.30f) c++;
+            }
+
+            if (c >= 2) {
+                if (!in) {
+                    in = true;
+                    start = x;
+                }
+                lastX = x;
+                gap = 0;
+            } else if (in) {
+                gap += 2;
+                if (gap > 8) {
+                    in = false;
+                    if (lastX - start >= 14 && nr < MAXS) {
+                        s0[nr] = start;
+                        e0[nr] = lastX;
+                        nr++;
+                    }
+                }
             }
         }
 
-        return c >= 12;
-    }
+        if (in && lastX - start >= 14 && nr < MAXS) {
+            s0[nr] = start;
+            e0[nr] = lastX;
+            nr++;
+        }
 
-    void readList(ByteBuffer buf, int rs, int ps) {
-
+        // ৫) প্রতিটি আইকনের সিগনেচার ও "চাই কি না"
+        // সবচেয়ে ডানেরটা SALE ট্যাগ, সবসময় চাই
+        nSlots = nr;
         int n = 0;
 
-        for (int k = 0; k < NSLOT; k++) {
+        for (int k = 0; k < nr; k++) {
 
-            float[] s = sig(buf, rs, ps, SLOT_X[k], LIST_Y, k < NSLOT - 1);
+            int cx = (s0[k] + e0[k]) / 2;
+            boolean isSale = (k == nr - 1);
 
-            // নতুন সিগনেচার ভালো হলে বদলাই, না হলে আগেরটা রাখি
-            if (s != null) slotSig[k] = s;
+            slotSig[k] = sig(buf, rs, ps, cx, rowY, !isSale);
 
-            if (k == NSLOT - 1) {
-                need[k] = slotSig[k] != null; // SALE সবসময় চাই
+            if (isSale) {
+                need[k] = slotSig[k] != null;
             } else {
-                need[k] = slotSig[k] != null
-                        && badge(buf, rs, ps,
-                        SLOT_X[k] + BADGE_DX, LIST_Y + BADGE_DY);
+                boolean has = false;
+                for (int b = 0; b < nbd; b++) {
+                    if (Math.abs(cxs[b] - (cx + BADGE_DX)) <= 16
+                            && Math.abs(cys[b] - (rowY + BADGE_DY)) <= 16) {
+                        has = true;
+                        break;
+                    }
+                }
+                need[k] = has && slotSig[k] != null;
                 if (need[k]) n++;
             }
         }
@@ -277,7 +390,7 @@ public class CaptureService extends Service {
         int best = -1;
         float bs = 0;
 
-        for (int k = 0; k < NSLOT; k++) {
+        for (int k = 0; k < nSlots; k++) {
             if (slotSig[k] == null) continue;
             float v = sim(s, slotSig[k]);
             if (v > bs) {
@@ -455,9 +568,10 @@ public class CaptureService extends Service {
 
     String listText() {
         StringBuilder sb = new StringBuilder();
-        for (int k = 0; k < NSLOT - 1; k++) {
-            sb.append(need[k] ? '1' : '0');
+        for (int k = 0; k < nSlots; k++) {
+            sb.append(k == nSlots - 1 ? 'S' : (need[k] ? '1' : '0'));
         }
+        sb.append(" b=").append(nBadge);
         return sb.toString();
     }
 
@@ -469,6 +583,9 @@ public class CaptureService extends Service {
 
         int rs = p.getRowStride();
         int ps = p.getPixelStride();
+
+        imgW = im.getWidth();
+        imgH = im.getHeight();
 
         if (Bot.mode == 1) {
 
@@ -557,6 +674,7 @@ public class CaptureService extends Service {
 
             Bot.info =
                     "থেমে আছে list=" + listText() +
+                            " img=" + imgW + "x" + imgH +
                             "\n" + Link.state;
         }
 
