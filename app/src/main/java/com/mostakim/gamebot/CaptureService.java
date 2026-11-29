@@ -73,7 +73,7 @@ public class CaptureService extends Service {
     int nSlots = 0;
     int nNeed = 0;
     int nBadge = 0;
-    int cardL = -1, cardR = -1;
+    int cardL = -1, cardR = -1, listRow = -1;
     int frameNo = 0;
     int lastSlot = -1;
     float lastSim = 0;
@@ -247,12 +247,54 @@ public class CaptureService extends Service {
         return c >= 20;
     }
 
-    // চার্ট কার্ডের (সাদা) ডান-বাম কিনারা থেকে আইকনের জায়গা হিসাব করে।
+    // সাদা চার্ট কার্ড নিজে খুঁজে (উপর-নিচ, ডান-বাম) আইকনের জায়গা হিসাব করে।
     // প্রথম আইকন = বাঁ কিনারা + 40, ধাপ = 60.75, SALE = ডান কিনারা - 34.5
     void readList(ByteBuffer buf, int rs, int ps) {
 
-        final int rowY = LIST_Y;
-        final int ry = rowY + 27;
+        // ১) সবচেয়ে লম্বা সাদা-সারির ঝাঁক = কার্ড
+        int bestS = -1, bestE = -1, curS = -1;
+
+        for (int y = 100; y <= 300; y += 2) {
+
+            int c = 0;
+
+            for (int x = 40; x < 500; x += 4) {
+
+                int o = y * rs + x * ps;
+
+                int r = buf.get(o) & 0xff;
+                int g = buf.get(o + 1) & 0xff;
+                int b = buf.get(o + 2) & 0xff;
+
+                if (r >= 235 && g >= 235 && b >= 235) c++;
+            }
+
+            if (c >= 12) {
+                if (curS < 0) curS = y;
+                if (bestS < 0 || y - curS > bestE - bestS) {
+                    bestS = curS;
+                    bestE = y;
+                }
+            } else {
+                curS = -1;
+            }
+        }
+
+        if (bestS < 0 || bestE - bestS < 50) {
+            nSlots = 0;
+            nNeed = 0;
+            nBadge = 0;
+            cardL = -1;
+            cardR = -1;
+            listRow = -1;
+            return;
+        }
+
+        final int rowY = (bestS + bestE) / 2 + 5;
+        listRow = rowY;
+
+        // ২) কার্ডের ডান-বাম কিনারা (নিচের দিকের সাদা সারিতে)
+        final int ry = bestE - 6;
 
         int cl = -1, cr = -1;
 
@@ -280,6 +322,7 @@ public class CaptureService extends Service {
             return;
         }
 
+        // ৩) আইকন ও ব্যাজ
         float first = cl + 40f;
         float saleX = cr - 34.5f;
         float step = 60.75f;
@@ -522,7 +565,7 @@ public class CaptureService extends Service {
         for (int k = 0; k < nSlots; k++) {
             sb.append(k == nSlots - 1 ? 'S' : (need[k] ? '1' : '0'));
         }
-        sb.append(" b=").append(nBadge).append(" c=").append(cardL).append("-").append(cardR);
+        sb.append(" b=").append(nBadge).append(" c=").append(cardL).append("-").append(cardR).append(" y=").append(listRow);
         return sb.toString();
     }
 
