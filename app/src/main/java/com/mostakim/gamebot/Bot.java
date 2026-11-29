@@ -8,8 +8,13 @@ public class Bot {
     public static volatile int tapOk = 0;
     public static volatile int tapFail = 0;
 
-    public static volatile int mode = 0;            // 0 = Cart Catch, 1 = Sky Cart
-    public static volatile double skyBias = 0;      // px, +down (flap later)
-    public static volatile double skyLat = 0.18;    // seconds
-    public static volatile double skyCool = 0.18;   // seconds between flaps
+    public static volatile int mode = 0; // 0 = Cart Catch, 1 = Sky Cart
+    public static volatile double skyBias = 0; // px, +down (flap later)
+    public static volatile double skyLat = 0.18; // seconds
+    public static volatile double skyCool = 0.18; // seconds between flaps
+
+    // ---- Cart Catch (নতুন) ----
+    public static volatile boolean filter = true; // শুধু MY LIST এর আইটেম ধরবে
+    public static volatile int catchBias = 0;     // px, কার্টের ডান/বাম অফসেট (B- / B+)
+    public static volatile int catchHold = 130;   // ms, আইটেম পৌঁছানোর পর কার্ট কতক্ষণ থাকবে (L- / L+)
 }
