@@ -65,8 +65,8 @@ public class CaptureService extends Service {
     static final int NBK = 18;                   // হিউ বাকেট
     static final int BADGE_DX = 18;              // ব্যাজ আইকনের ডানে-উপরে
     static final int BADGE_DY = -18;
-    static final float MIN_SIM = 0.40f;          // লিস্টের আইটেমের সাথে এর নিচে মিল হলে ধরব না
-    static final float MARGIN = 0.12f;           // ভুল আইটেমের মিল এর বেশি হলেই কেবল বাদ দেব
+    static final float MIN_SIM = 0.60f;          // লিস্টের আইটেমের সাথে এর নিচে মিল হলে ধরব না
+    static final float MARGIN = 0.10f;           // ভুল আইটেমের মিল এর বেশি হলেই কেবল বাদ দেব
 
     float[][] slotSig = new float[MAXS][];
     boolean[] need = new boolean[MAXS];
@@ -79,6 +79,11 @@ public class CaptureService extends Service {
     float lastSim = 0;
     int imgW = 0, imgH = 0;
     final float[] hsv = new float[3];
+
+    // এই সেশনে দেখা সব আইকনের সিগনেচার (লিস্টে থাকা বা না থাকা)
+    final float[][] lib = new float[48][];
+    final boolean[] libWant = new boolean[48];
+    int nLib = 0;
 
     @Override
     public IBinder onBind(Intent i) {
@@ -357,6 +362,39 @@ public class CaptureService extends Service {
             }
         }
 
+        // দেখা প্রতিটি আইকন লাইব্রেরিতে রাখি
+        for (int k = 0; k <= n; k++) {
+
+            if (slotSig[k] == null) continue;
+
+            boolean known = false;
+
+            for (int i = 0; i < nLib; i++) {
+                if (sim(slotSig[k], lib[i]) >= 0.92f) {
+                    known = true;
+                    break;
+                }
+            }
+
+            if (!known && nLib < lib.length) lib[nLib++] = slotSig[k];
+        }
+
+        // লাইব্রেরির কোনটা এখন লিস্টে "চাই"
+        for (int i = 0; i < nLib; i++) {
+
+            boolean w = false;
+
+            for (int k = 0; k <= n; k++) {
+                if (need[k] && slotSig[k] != null
+                        && sim(lib[i], slotSig[k]) >= 0.88f) {
+                    w = true;
+                    break;
+                }
+            }
+
+            libWant[i] = w;
+        }
+
         nNeed = cnt;
         nBadge = nbd;
     }
@@ -377,22 +415,29 @@ public class CaptureService extends Service {
         int best = -1;
         float bestAll = 0;
 
+        // লিস্টের "চাই" আইকনগুলোর সাথে মিল
         for (int k = 0; k < nSlots; k++) {
 
-            if (slotSig[k] == null) continue;
+            if (slotSig[k] == null || !need[k]) continue;
 
             float v = sim(s, slotSig[k]);
 
-            if (need[k]) {
-                if (v > bestNeed) bestNeed = v;
-            } else {
-                if (v > bestNo) bestNo = v;
-            }
+            if (v > bestNeed) bestNeed = v;
 
             if (v > bestAll) {
                 bestAll = v;
                 best = k;
             }
+        }
+
+        // আগে দেখা "চাই না" আইকনগুলোর সাথে মিল
+        for (int i = 0; i < nLib; i++) {
+
+            if (libWant[i]) continue;
+
+            float v = sim(s, lib[i]);
+
+            if (v > bestNo) bestNo = v;
         }
 
         lastSlot = best;
@@ -565,7 +610,7 @@ public class CaptureService extends Service {
         for (int k = 0; k < nSlots; k++) {
             sb.append(k == nSlots - 1 ? 'S' : (need[k] ? '1' : '0'));
         }
-        sb.append(" b=").append(nBadge).append(" c=").append(cardL).append("-").append(cardR).append(" y=").append(listRow);
+        sb.append(" b=").append(nBadge).append(" c=").append(cardL).append("-").append(cardR).append(" y=").append(listRow).append(" lib=").append(nLib);
         return sb.toString();
     }
 
