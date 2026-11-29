@@ -62,7 +62,7 @@ public class BotService extends AccessibilityService {
     public void showOverlay() {
         if (overlay != null) return;
         final WindowManager wm =
-            (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                (WindowManager) getSystemService(Context.WINDOW_SERVICE);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -83,6 +83,7 @@ public class BotService extends AccessibilityService {
         final Button go = small(this, "START");
         Button x = small(this, "CLOSE");
         final Button md = small(this, "CATCH");
+        final Button flt = small(this, "FLT:ON");
         Button bm = small(this, "B-");
         Button bp = small(this, "B+");
         Button lm = small(this, "L-");
@@ -104,13 +105,24 @@ public class BotService extends AccessibilityService {
             Bot.mode = (Bot.mode == 0) ? 1 : 0;
             go.setText("START");
         });
-        bm.setOnClickListener(v -> { Bot.skyBias = Bot.skyBias - 15; });
-        bp.setOnClickListener(v -> { Bot.skyBias = Bot.skyBias + 15; });
+        flt.setOnClickListener(v -> {
+            Bot.filter = !Bot.filter;
+        });
+        bm.setOnClickListener(v -> {
+            if (Bot.mode == 1) Bot.skyBias = Bot.skyBias - 15;
+            else Bot.catchBias = Bot.catchBias - 10;
+        });
+        bp.setOnClickListener(v -> {
+            if (Bot.mode == 1) Bot.skyBias = Bot.skyBias + 15;
+            else Bot.catchBias = Bot.catchBias + 10;
+        });
         lm.setOnClickListener(v -> {
-            Bot.skyLat = Math.max(0.04, Bot.skyLat - 0.02);
+            if (Bot.mode == 1) Bot.skyLat = Math.max(0.04, Bot.skyLat - 0.02);
+            else Bot.catchHold = Math.max(40, Bot.catchHold - 20);
         });
         lp.setOnClickListener(v -> {
-            Bot.skyLat = Math.min(0.50, Bot.skyLat + 0.02);
+            if (Bot.mode == 1) Bot.skyLat = Math.min(0.50, Bot.skyLat + 0.02);
+            else Bot.catchHold = Math.min(400, Bot.catchHold + 20);
         });
         x.setOnClickListener(v -> hideOverlay());
 
@@ -118,6 +130,7 @@ public class BotService extends AccessibilityService {
         row1.addView(go);
         row1.addView(x);
         row2.addView(md);
+        row2.addView(flt);
         row2.addView(bm);
         row2.addView(bp);
         row2.addView(lm);
@@ -126,13 +139,13 @@ public class BotService extends AccessibilityService {
         box.addView(row2);
 
         WindowManager.LayoutParams lp2 = new WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
         lp2.gravity = Gravity.TOP | Gravity.START;
         lp2.x = 0;
         lp2.y = 100;
@@ -144,9 +157,13 @@ public class BotService extends AccessibilityService {
             @Override
             public void run() {
                 if (overlay == null) return;
-                tv.setText(Bot.info + "\nB=" + (int) Bot.skyBias
-                    + " L=" + (int) Math.round(Bot.skyLat * 1000) + "ms");
+                String vals = (Bot.mode == 0)
+                        ? "B=" + Bot.catchBias + " L=" + Bot.catchHold + "ms"
+                        : "B=" + (int) Bot.skyBias
+                        + " L=" + (int) Math.round(Bot.skyLat * 1000) + "ms";
+                tv.setText(Bot.info + "\n" + vals);
                 md.setText(Bot.mode == 0 ? "CATCH" : "SKY");
+                flt.setText(Bot.filter ? "FLT:ON" : "FLT:OFF");
                 if (!Bot.running) go.setText("START");
                 hd.postDelayed(this, 200);
             }
@@ -157,7 +174,7 @@ public class BotService extends AccessibilityService {
         Bot.running = false;
         if (overlay != null) {
             WindowManager wm =
-                (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                    (WindowManager) getSystemService(Context.WINDOW_SERVICE);
             wm.removeView(overlay);
             overlay = null;
         }
