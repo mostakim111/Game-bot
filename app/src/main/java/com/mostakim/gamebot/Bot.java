@@ -16,5 +16,5 @@ public class Bot {
     // ---- Cart Catch (নতুন) ----
     public static volatile boolean filter = true; // শুধু MY LIST এর আইটেম ধরবে
     public static volatile int catchBias = 0;     // px, কার্টের ডান/বাম অফসেট (B- / B+)
-    public static volatile int catchHold = 130;   // ms, আইটেম পৌঁছানোর পর কার্ট কতক্ষণ থাকবে (L- / L+)
+    public static volatile int catchHold = 70;    // ms, আইটেম পৌঁছানোর পর কার্ট কতক্ষণ থাকবে (L- / L+)
 }
