@@ -1,3 +1,4 @@
+
 package com.mostakim.gamebot;
 
 import android.app.Notification;
@@ -66,6 +67,8 @@ public class CaptureService extends Service {
     static final int BADGE_DX = 18;              // ব্যাজ আইকনের ডানে-উপরে
     static final int BADGE_DY = -18;
     static final float MIN_SIM = 0.60f;          // লিস্টের আইটেমের সাথে এর নিচে মিল হলে ধরব না
+    static final float NEG_MIN = 0.75f;          // "চাই না" আইকনের সাথে এর বেশি মিল হলে বাদ দেওয়ার কথা ভাবব
+    static final float NEG_GAP = 0.15f;          // এবং চাই-আইকনের চেয়ে এতটা বেশি মিল হলে তবেই বাদ
     static final float MARGIN = 0.10f;           // ভুল আইটেমের মিল এর বেশি হলেই কেবল বাদ দেব
 
     float[][] slotSig = new float[MAXS][];
@@ -370,7 +373,7 @@ public class CaptureService extends Service {
             boolean known = false;
 
             for (int i = 0; i < nLib; i++) {
-                if (sim(slotSig[k], lib[i]) >= 0.92f) {
+                if (sim(slotSig[k], lib[i]) >= 0.90f) {
                     known = true;
                     break;
                 }
@@ -386,7 +389,7 @@ public class CaptureService extends Service {
 
             for (int k = 0; k <= n; k++) {
                 if (need[k] && slotSig[k] != null
-                        && sim(lib[i], slotSig[k]) >= 0.88f) {
+                        && sim(lib[i], slotSig[k]) >= 0.78f) {
                     w = true;
                     break;
                 }
@@ -443,7 +446,9 @@ public class CaptureService extends Service {
         lastSlot = best;
         lastSim = bestAll;
 
-        return bestNeed >= MIN_SIM && bestNeed >= bestNo - MARGIN;
+        // লিস্টের আইটেম মিস হলে লাইফ কাটে, তাই ডিফল্টে ধরব।
+        // শুধু নিশ্চিত হলে (জানা "চাই না" আইটেমের সাথে অনেক বেশি মিল) বাদ দেব।
+        return !(bestNo >= NEG_MIN && bestNo >= bestNeed + NEG_GAP);
     }
 
     // ---------------- আগের কোড ----------------
