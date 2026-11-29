@@ -1,7 +1,7 @@
 
 package com.mostakim.gamebot;
 
-/** Sky Cart Controller with live debugging. */
+/** Adaptive Flappy-style controller */
 public class SkyCtl {
 
     static final int N = 8;
@@ -13,58 +13,32 @@ public class SkyCtl {
     int pos = 0;
 
     public double lat = 0.18;
-    public double cool = 0.20;
-
-    public double hEst = 110;
+    public double cool = 0.24;
     public double biasK = 0;
 
     public double vy = 0;
-    public double gEst = 2500;
+    public double hEst = 110;
+    public double gEst = 2505;
 
-    double prevVy = 0;
-    double prevVyT = -1;
-
-    double lastTap = -10;
-    double tapY = 0;
-    double apexY = 0;
-
-    boolean tracking = false;
-
-    public int flaps = 0;
-
-    // Debug values
+    public double debugY = 0;
+    public double debugVy = 0;
     public double debugYP = 0;
     public double debugTHR = 0;
-    public double debugTarget = 0;
-    public double debugY = 0;
-    public double debugG = 0;
     public double debugH = 0;
-    public double debugVy = 0;
+    public double debugG = 0;
 
     public String debugReason = "WAIT";
 
-    public void reset() {
+    double lastTap = -10;
 
+    public int flaps = 0;
+
+    public void reset() {
         cnt = 0;
         pos = 0;
-
         lastTap = -10;
-        tracking = false;
-
         vy = 0;
         flaps = 0;
-
-        prevVyT = -1;
-        prevVy = 0;
-
-        debugYP = 0;
-        debugTHR = 0;
-        debugTarget = 0;
-        debugY = 0;
-        debugG = gEst;
-        debugH = hEst;
-        debugVy = 0;
-
         debugReason = "RESET";
     }
 
@@ -88,7 +62,7 @@ public class SkyCtl {
 
             int i = (pos - 1 - k + N * 2) % N;
 
-            if (t - ts[i] > 0.14) break;
+            if (t - ts[i] > 0.18) break;
 
             double dt = ts[i] - t;
 
@@ -109,121 +83,101 @@ public class SkyCtl {
                 vy = (n * sumTY - sumT * sumY) / den;
             }
         }
-
-        if (prevVyT > 0
-                && t - prevVyT >= 0.12
-                && t - lastTap > lat + 0.30
-                && vy > 60
-                && prevVy > 20) {
-
-            double g = (vy - prevVy) / (t - prevVyT);
-
-            if (g > 600 && g < 9000) {
-
-                gEst = 0.9 * gEst + 0.1 * g;
-            }
-
-            prevVy = vy;
-            prevVyT = t;
-
-        } else if (prevVyT < 0 || t - prevVyT > 0.30) {
-
-            prevVy = vy;
-            prevVyT = t;
-        }
     }
 
-    /** Main controller */
+    /** Returns true when a tap should be sent. */
     public boolean update(double t, double y, double target) {
 
         pushSample(t, y);
 
-        if (tracking) {
-
-            if (y < apexY) {
-                apexY = y;
-            }
-
-            if (vy > 40 && t - lastTap > 0.08) {
-
-                double rise = tapY - apexY;
-
-                if (rise > 15 && rise < 600) {
-
-                    hEst = 0.7 * hEst + 0.3 * rise;
-                }
-
-                tracking = false;
-            }
-
-            if (t - lastTap > 1.2) {
-                tracking = false;
-            }
-        }
-
-        double yp =
-                y + vy * lat + 0.5 * gEst * lat * lat;
-
-        double thr =
-                target + hEst * 0.5 + biasK;
-
-        // Save debug values
-        debugYP = yp;
-        debugTHR = thr;
-        debugTarget = target;
         debugY = y;
-        debugG = gEst;
-        debugH = hEst;
         debugVy = vy;
+        debugH = hEst;
+        debugG = gEst;
 
-        boolean shouldFlap =
-                yp > thr && t - lastTap >= cool;
-
-        if (shouldFlap) {
-
-            debugReason = "FLAP";
-
-            lastTap = t;
-            tapY = y;
-            apexY = y;
-
-            tracking = true;
-            flaps++;
-
-            return true;
+        if (target <= 0) {
+            debugReason = "NO TARGET";
+            return false;
         }
 
-        if (t - lastTap < cool) {
+        // Predict position after vision and tap latency.
+        double predictionTime = Math.max(0.04,
+                Math.min(0.30, lat));
+
+        double yp = y
+                + vy * predictionTime
+                + 0.5 * gEst * predictionTime * predictionTime;
+
+        double threshold = target + biasK + 45;
+
+        debugYP = yp;
+        debugTHR = threshold;
+
+        double elapsed = t - lastTap;
+
+        // Cart is dangerously below the gap.
+        boolean emergency =
+                y > target + biasK + 220
+                && vy > 100;
+
+        // Normal control: flap when falling toward the lower boundary.
+        boolean normal =
+                yp > threshold
+                && vy > -80;
+
+        // Emergency taps can bypass the normal cooldown,
+        // but still have a minimum safety interval.
+        if (emergency) {
+
+            if (elapsed >= 0.12) {
+
+                lastTap = t;
+                flaps++;
+                debugReason = "EMERGENCY FLAP";
+
+                return true;
+            }
+
+            debugReason = "EMERGENCY WAIT";
+            return false;
+        }
+
+        // Normal cooldown.
+        if (normal) {
+
+            if (elapsed >= cool) {
+
+                lastTap = t;
+                flaps++;
+                debugReason = "NORMAL FLAP";
+
+                return true;
+            }
+
             debugReason = "COOLDOWN";
-        } else if (yp > thr) {
-            debugReason = "WAIT";
+            return false;
+        }
+
+        if (vy < -80) {
+            debugReason = "RISING";
         } else {
-            debugReason = "SAFE";
+            debugReason = "HOLD";
         }
 
         return false;
     }
 
-    /** Debug text for overlay */
     public String debugText() {
 
-        return String.format(
-                java.util.Locale.US,
-                "Y=%.0f VY=%.0f\n" +
-                "YP=%.0f THR=%.0f\n" +
-                "H=%.0f G=%.0f\n" +
-                "LAT=%.0fms COOL=%.0fms\n" +
-                "BIAS=%.0f %s",
-                debugY,
-                debugVy,
-                debugYP,
-                debugTHR,
-                debugH,
-                debugG,
-                lat * 1000,
-                cool * 1000,
-                biasK,
-                debugReason
-        );
+        return "Y=" + (int) debugY
+                + " VY=" + (int) debugVy
+                + "\nYP=" + (int) debugYP
+                + " THR=" + (int) debugTHR
+                + "\nH=" + (int) debugH
+                + " G=" + (int) debugG
+                + "\nLAT=" + (int) (lat * 1000)
+                + "ms COOL=" + (int) (cool * 1000)
+                + "ms\nBIAS=" + (int) biasK
+                + " " + debugReason;
     }
 }
