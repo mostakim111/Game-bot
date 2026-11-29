@@ -65,13 +65,15 @@ public class CaptureService extends Service {
     static final int NBK = 18;                   // হিউ বাকেট
     static final int BADGE_DX = 18;              // ব্যাজ আইকনের ডানে-উপরে
     static final int BADGE_DY = -18;
-    static final float MIN_SIM = 0.50f;          // এর নিচে মিল হলে ধরব না
+    static final float MIN_SIM = 0.40f;          // লিস্টের আইটেমের সাথে এর নিচে মিল হলে ধরব না
+    static final float MARGIN = 0.12f;           // ভুল আইটেমের মিল এর বেশি হলেই কেবল বাদ দেব
 
     float[][] slotSig = new float[MAXS][];
     boolean[] need = new boolean[MAXS];
     int nSlots = 0;
     int nNeed = 0;
     int nBadge = 0;
+    int cardL = -1, cardR = -1;
     int frameNo = 0;
     int lastSlot = -1;
     float lastSim = 0;
@@ -219,165 +221,106 @@ public class CaptureService extends Service {
         return s;
     }
 
-    void readList(ByteBuffer buf, int rs, int ps) {
+    // সবুজ গোল সংখ্যা-ব্যাজ আছে কি না
+    boolean badge(ByteBuffer buf, int rs, int ps, int cx, int cy) {
 
-        final int gw2 = (SC_X1 - SC_X0) / 2;
-        final int gh2 = (SC_Y1 - SC_Y0) / 2;
+        int c = 0;
 
-        // ১) সবুজ পিক্সেলের গ্রিড
-        boolean[] gr = new boolean[gw2 * gh2];
+        for (int dy = -8; dy <= 8; dy += 2) {
+            for (int dx = -8; dx <= 8; dx += 2) {
 
-        for (int j = 0; j < gh2; j++) {
-            for (int i = 0; i < gw2; i++) {
-                int o = (SC_Y0 + j * 2) * rs + (SC_X0 + i * 2) * ps;
-                int r = buf.get(o) & 0xff;
-                int g = buf.get(o + 1) & 0xff;
-                int b = buf.get(o + 2) & 0xff;
-                gr[j * gw2 + i] = g > 110 && g - r > 60 && g - b > 30;
-            }
-        }
+                int x = cx + dx;
+                int y = cy + dy;
 
-        // ২) বড় সবুজ গোল = সংখ্যা-ব্যাজ (ছোট সবুজ ডাঁটা বাদ যায়)
-        int[] cxs = new int[MAXS], cys = new int[MAXS], cc = new int[MAXS];
-        int nbd = 0;
-
-        for (int j = 6; j < gh2 - 6; j++) {
-            for (int i = 6; i < gw2 - 6; i++) {
-
-                int c = 0;
-                for (int dj = -6; dj <= 6; dj++)
-                    for (int di = -6; di <= 6; di++)
-                        if (gr[(j + dj) * gw2 + i + di]) c++;
-
-                if (c < 30) continue;
-
-                int x = SC_X0 + i * 2;
-                int y = SC_Y0 + j * 2;
-
-                int m = -1;
-                for (int k = 0; k < nbd; k++) {
-                    if (Math.abs(cxs[k] - x) < 18
-                            && Math.abs(cys[k] - y) < 18) {
-                        m = k;
-                        break;
-                    }
-                }
-
-                if (m >= 0) {
-                    if (c > cc[m]) {
-                        cxs[m] = x;
-                        cys[m] = y;
-                        cc[m] = c;
-                    }
-                } else if (nbd < MAXS) {
-                    cxs[nbd] = x;
-                    cys[nbd] = y;
-                    cc[nbd] = c;
-                    nbd++;
-                }
-            }
-        }
-
-        nBadge = nbd;
-
-        // ৩) আইকনের সারির y
-        int rowY = LIST_Y;
-        if (nbd > 0) {
-            int sy = 0;
-            for (int k = 0; k < nbd; k++) sy += cys[k];
-            rowY = sy / nbd - BADGE_DY;
-        }
-
-        // ৪) সারি ধরে রঙিন কলামের ঝাঁক = এক একটা আইকন
-        int[] s0 = new int[MAXS], e0 = new int[MAXS];
-        int nr = 0;
-        boolean in = false;
-        int start = 0, lastX = 0, gap = 0;
-
-        for (int x = SC_X0; x <= SC_X1; x += 2) {
-
-            int c = 0;
-
-            for (int y = rowY - 22; y <= rowY + 22; y += 2) {
-
-                boolean nearB = false;
-                for (int k = 0; k < nbd; k++) {
-                    if (Math.abs(x - cxs[k]) <= 14
-                            && Math.abs(y - cys[k]) <= 14) {
-                        nearB = true;
-                        break;
-                    }
-                }
-                if (nearB) continue;
+                if (x < 0 || y < 0 || x >= W || y >= H) continue;
 
                 int o = y * rs + x * ps;
+
                 int r = buf.get(o) & 0xff;
                 int g = buf.get(o + 1) & 0xff;
                 int b = buf.get(o + 2) & 0xff;
 
-                Color.RGBToHSV(r, g, b, hsv);
-
-                if (hsv[1] >= 0.28f && hsv[2] >= 0.30f) c++;
-            }
-
-            if (c >= 2) {
-                if (!in) {
-                    in = true;
-                    start = x;
-                }
-                lastX = x;
-                gap = 0;
-            } else if (in) {
-                gap += 2;
-                if (gap > 8) {
-                    in = false;
-                    if (lastX - start >= 14 && nr < MAXS) {
-                        s0[nr] = start;
-                        e0[nr] = lastX;
-                        nr++;
-                    }
-                }
+                if (g > 110 && g - r > 60 && g - b > 30) c++;
             }
         }
 
-        if (in && lastX - start >= 14 && nr < MAXS) {
-            s0[nr] = start;
-            e0[nr] = lastX;
-            nr++;
+        return c >= 20;
+    }
+
+    // চার্ট কার্ডের (সাদা) ডান-বাম কিনারা থেকে আইকনের জায়গা হিসাব করে।
+    // প্রথম আইকন = বাঁ কিনারা + 40, ধাপ = 60.75, SALE = ডান কিনারা - 34.5
+    void readList(ByteBuffer buf, int rs, int ps) {
+
+        final int rowY = LIST_Y;
+        final int ry = rowY + 27;
+
+        int cl = -1, cr = -1;
+
+        for (int x = 10; x < W - 10; x++) {
+
+            int o = ry * rs + x * ps;
+
+            int r = buf.get(o) & 0xff;
+            int g = buf.get(o + 1) & 0xff;
+            int b = buf.get(o + 2) & 0xff;
+
+            if (r >= 235 && g >= 235 && b >= 235) {
+                if (cl < 0) cl = x;
+                cr = x;
+            }
         }
 
-        // ৫) প্রতিটি আইকনের সিগনেচার ও "চাই কি না"
-        // সবচেয়ে ডানেরটা SALE ট্যাগ, সবসময় চাই
-        nSlots = nr;
-        int n = 0;
+        cardL = cl;
+        cardR = cr;
 
-        for (int k = 0; k < nr; k++) {
+        if (cl < 0 || cr - cl < 150) {
+            nSlots = 0;
+            nNeed = 0;
+            nBadge = 0;
+            return;
+        }
 
-            int cx = (s0[k] + e0[k]) / 2;
-            boolean isSale = (k == nr - 1);
+        float first = cl + 40f;
+        float saleX = cr - 34.5f;
+        float step = 60.75f;
+
+        int n = Math.round((saleX - 80f - first) / step) + 1;
+        if (n < 0) n = 0;
+        if (n > MAXS - 1) n = MAXS - 1;
+
+        nSlots = n + 1;
+
+        int cnt = 0;
+        int nbd = 0;
+
+        for (int k = 0; k <= n; k++) {
+
+            boolean isSale = (k == n);
+
+            int cx = isSale
+                    ? Math.round(saleX)
+                    : Math.round(first + k * step);
 
             slotSig[k] = sig(buf, rs, ps, cx, rowY, !isSale);
 
             if (isSale) {
                 need[k] = slotSig[k] != null;
             } else {
-                boolean has = false;
-                for (int b = 0; b < nbd; b++) {
-                    if (Math.abs(cxs[b] - (cx + BADGE_DX)) <= 16
-                            && Math.abs(cys[b] - (rowY + BADGE_DY)) <= 16) {
-                        has = true;
-                        break;
-                    }
-                }
+                boolean has = badge(buf, rs, ps,
+                        cx + BADGE_DX, rowY + BADGE_DY);
+                if (has) nbd++;
                 need[k] = has && slotSig[k] != null;
-                if (need[k]) n++;
+                if (need[k]) cnt++;
             }
         }
 
-        nNeed = n;
+        nNeed = cnt;
+        nBadge = nbd;
     }
 
     // এই সিগনেচারের আইটেম কি ধরা উচিত?
+    // লিস্টের আইটেম মিস হলে লাইফ কাটে, ভুল আইটেম ধরলে শুধু পয়েন্ট কমে,
+    // তাই সন্দেহ হলে ধরার দিকেই ঝুঁকি।
     boolean wanted(float[] s) {
 
         if (!Bot.filter) return true;
@@ -385,26 +328,34 @@ public class CaptureService extends Service {
         // চার্ট পড়তে না পারলে ফিল্টার ছাড়াই চলবে
         if (nNeed == 0) return true;
 
-        if (s == null) return false;
+        if (s == null) return true;
 
+        float bestNeed = 0, bestNo = 0;
         int best = -1;
-        float bs = 0;
+        float bestAll = 0;
 
         for (int k = 0; k < nSlots; k++) {
+
             if (slotSig[k] == null) continue;
+
             float v = sim(s, slotSig[k]);
-            if (v > bs) {
-                bs = v;
+
+            if (need[k]) {
+                if (v > bestNeed) bestNeed = v;
+            } else {
+                if (v > bestNo) bestNo = v;
+            }
+
+            if (v > bestAll) {
+                bestAll = v;
                 best = k;
             }
         }
 
         lastSlot = best;
-        lastSim = bs;
+        lastSim = bestAll;
 
-        if (best < 0 || bs < MIN_SIM) return false;
-
-        return need[best];
+        return bestNeed >= MIN_SIM && bestNeed >= bestNo - MARGIN;
     }
 
     // ---------------- আগের কোড ----------------
@@ -571,7 +522,7 @@ public class CaptureService extends Service {
         for (int k = 0; k < nSlots; k++) {
             sb.append(k == nSlots - 1 ? 'S' : (need[k] ? '1' : '0'));
         }
-        sb.append(" b=").append(nBadge);
+        sb.append(" b=").append(nBadge).append(" c=").append(cardL).append("-").append(cardR);
         return sb.toString();
     }
 
