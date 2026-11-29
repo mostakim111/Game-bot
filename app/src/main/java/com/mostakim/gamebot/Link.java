@@ -54,8 +54,8 @@ public class Link {
                     int t = target;
                     if (!Bot.running) {
                         last = -1000;
-                    } else if (t > 0 && Math.abs(t - last) >= 25
-                            && now - lastSend >= 70) {
+                    } else if (t > 0 && Math.abs(t - last) >= 20
+                            && now - lastSend >= 40) {
                         send(o, "T " + t + " 2130");
                         last = t;
                         lastSend = now;
