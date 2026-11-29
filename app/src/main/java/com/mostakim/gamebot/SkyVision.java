@@ -20,7 +20,7 @@ public class SkyVision {
     }
 
     static boolean cartPink(int r, int g, int b) {
-        return r >= 190 && g >= 46 && g <= 170 && b >= 110 && b <= 215 && (r - g) >= 50;
+   return r >= 215 && g >= 46 && g <= 100 && b >= 110 && b <= 200 && (r - g) >= 140;
     }
 
     int px(ByteBuffer buf, int rs, int ps, int x, int y, int ch) {
@@ -114,7 +114,7 @@ public class SkyVision {
             cur += hist[y + win - 1] - hist[y - 1];
             if (cur > bestSum) { bestSum = cur; bestY = y; }
         }
-        if (bestSum >= 250) {
+        if (bestSum >= 70) {
             long sy = 0, sx = 0, n = 0;
             for (int y = bestY; y < bestY + win; y++) { sy += (long) y * hist[y]; sx += hx[y]; n += hist[y]; }
             if (n > 0) {
