@@ -1,4 +1,3 @@
-
 package com.mostakim.gamebot;
 
 import android.app.Notification;
@@ -397,3 +396,4 @@ public class CaptureService extends Service {
         if (mp != null) mp.stop();
     }
 }
+
