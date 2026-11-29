@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -53,6 +54,25 @@ public class CaptureService extends Service {
     SkyCtl ctl = new SkyCtl();
 
     double gapC = -1;
+
+    // ---------------- MY LIST (চার্ট) পড়ার অংশ ----------------
+    // সব মান ক্যাপচার ছবির স্কেলে (পুরো স্ক্রিনের অর্ধেক)।
+    // স্ক্রিনশটে আইকনের কেন্দ্র: y≈430, x≈223/345/465/587/708, SALE≈868 (পূর্ণ স্কেল)
+    static final int LIST_Y = 215;
+    static final int[] SLOT_X = {111, 172, 232, 293, 354, 434};
+    static final int NSLOT = 6;          // শেষটা (৫ নম্বর) SALE ট্যাগ, সবসময় চাই
+    static final int NBK = 18;           // হিউ বাকেট
+    static final int BADGE_DX = 18;      // সবুজ সংখ্যা-ব্যাজ আইকনের ডানে-উপরে
+    static final int BADGE_DY = -18;
+    static final float MIN_SIM = 0.50f;  // এর নিচে মিল হলে ধরব না
+
+    float[][] slotSig = new float[NSLOT][];
+    boolean[] need = new boolean[NSLOT];
+    int nNeed = 0;
+    int frameNo = 0;
+    int lastSlot = -1;
+    float lastSim = 0;
+    final float[] hsv = new float[3];
 
     @Override
     public IBinder onBind(Intent i) {
@@ -141,6 +161,141 @@ public class CaptureService extends Service {
         return START_NOT_STICKY;
     }
 
+    // ---------------- রঙ-সিগনেচার ----------------
+
+    // (cx, cy) কেন্দ্রের চারপাশের প্যাচ থেকে হিউ-হিস্টোগ্রাম।
+    // skipBadge=true হলে আইকনের ডানে-উপরের কোণ (সবুজ ব্যাজ) বাদ যায়।
+    float[] sig(ByteBuffer buf, int rs, int ps, int cx, int cy, boolean skipBadge) {
+        float[] hist = new float[NBK];
+        int n = 0;
+
+        for (int dy = -16; dy <= 16; dy += 2) {
+            for (int dx = -16; dx <= 16; dx += 2) {
+
+                if (skipBadge && dx > 6 && dy < -6) continue;
+
+                int x = cx + dx;
+                int y = cy + dy;
+
+                if (x < 0 || y < 0 || x >= W || y >= H) continue;
+
+                int o = y * rs + x * ps;
+
+                int r = buf.get(o) & 0xff;
+                int g = buf.get(o + 1) & 0xff;
+                int b = buf.get(o + 2) & 0xff;
+
+                Color.RGBToHSV(r, g, b, hsv);
+
+                // ধূসর / সাদা / কালো / ফ্যাকাশে ব্যাকগ্রাউন্ড বাদ
+                if (hsv[1] < 0.28f || hsv[2] < 0.30f) continue;
+
+                int k = ((int) (hsv[0] / (360f / NBK))) % NBK;
+
+                // পাশের বাকেটেও অর্ধেক ওজন, যাতে লাল (০°/৩৬০°) না ভাঙে
+                hist[k] += 1f;
+                hist[(k + 1) % NBK] += 0.5f;
+                hist[(k + NBK - 1) % NBK] += 0.5f;
+                n++;
+            }
+        }
+
+        if (n < 12) return null;
+
+        float sum = 0;
+        for (int i = 0; i < NBK; i++) sum += hist[i];
+        for (int i = 0; i < NBK; i++) hist[i] /= sum;
+
+        return hist;
+    }
+
+    float sim(float[] a, float[] b) {
+        float s = 0;
+        for (int i = 0; i < NBK; i++) s += Math.min(a[i], b[i]);
+        return s;
+    }
+
+    // (cx, cy) এ সবুজ গোল সংখ্যা-ব্যাজ আছে কি না
+    boolean badge(ByteBuffer buf, int rs, int ps, int cx, int cy) {
+        int c = 0;
+
+        for (int dy = -6; dy <= 6; dy += 2) {
+            for (int dx = -6; dx <= 6; dx += 2) {
+
+                int x = cx + dx;
+                int y = cy + dy;
+
+                if (x < 0 || y < 0 || x >= W || y >= H) continue;
+
+                int o = y * rs + x * ps;
+
+                int r = buf.get(o) & 0xff;
+                int g = buf.get(o + 1) & 0xff;
+                int b = buf.get(o + 2) & 0xff;
+
+                if (g > 110 && g - r > 50 && g - b > 20) c++;
+            }
+        }
+
+        return c >= 12;
+    }
+
+    void readList(ByteBuffer buf, int rs, int ps) {
+
+        int n = 0;
+
+        for (int k = 0; k < NSLOT; k++) {
+
+            float[] s = sig(buf, rs, ps, SLOT_X[k], LIST_Y, k < NSLOT - 1);
+
+            // নতুন সিগনেচার ভালো হলে বদলাই, না হলে আগেরটা রাখি
+            if (s != null) slotSig[k] = s;
+
+            if (k == NSLOT - 1) {
+                need[k] = slotSig[k] != null; // SALE সবসময় চাই
+            } else {
+                need[k] = slotSig[k] != null
+                        && badge(buf, rs, ps,
+                        SLOT_X[k] + BADGE_DX, LIST_Y + BADGE_DY);
+                if (need[k]) n++;
+            }
+        }
+
+        nNeed = n;
+    }
+
+    // এই সিগনেচারের আইটেম কি ধরা উচিত?
+    boolean wanted(float[] s) {
+
+        if (!Bot.filter) return true;
+
+        // চার্ট পড়তে না পারলে ফিল্টার ছাড়াই চলবে
+        if (nNeed == 0) return true;
+
+        if (s == null) return false;
+
+        int best = -1;
+        float bs = 0;
+
+        for (int k = 0; k < NSLOT; k++) {
+            if (slotSig[k] == null) continue;
+            float v = sim(s, slotSig[k]);
+            if (v > bs) {
+                bs = v;
+                best = k;
+            }
+        }
+
+        lastSlot = best;
+        lastSim = bs;
+
+        if (best < 0 || bs < MIN_SIM) return false;
+
+        return need[best];
+    }
+
+    // ---------------- আগের কোড ----------------
+
     boolean chg(int[] cur, int gy, int gx) {
 
         int i = gy * gw + gx;
@@ -148,7 +303,7 @@ public class CaptureService extends Service {
         return Math.abs(cur[i] - ref[i]) > THR;
     }
 
-    void findBlobs(int[] cur) {
+    void findBlobs(int[] cur, ByteBuffer buf, int rs, int ps) {
 
         nb = 0;
 
@@ -180,8 +335,11 @@ public class CaptureService extends Service {
 
                 if (cnt < 4 || cnt > 16) continue;
 
-                int x = (X0 + (sum / cnt) * STEP) * 2;
-                int y = (Y0 + gy * STEP) * 2;
+                int px = X0 + (sum / cnt) * STEP; // ক্যাপচার স্কেল
+                int py = Y0 + gy * STEP;
+
+                int x = px * 2;
+                int y = py * 2;
 
                 boolean same = false;
 
@@ -195,13 +353,17 @@ public class CaptureService extends Service {
                     }
                 }
 
-                if (!same && nb < 16) {
+                if (same || nb >= 16) continue;
 
-                    bx[nb] = x;
-                    by[nb] = y;
+                // ব্লবের y হলো আইটেমের নিচের কিনারা, তাই প্যাচ একটু উপরে
+                float[] s = sig(buf, rs, ps, px, py - 22, false);
 
-                    nb++;
-                }
+                if (!wanted(s)) continue;
+
+                bx[nb] = x;
+                by[nb] = y;
+
+                nb++;
             }
         }
     }
@@ -281,15 +443,22 @@ public class CaptureService extends Service {
             }
         }
 
-        // Original status + Debug information
         Bot.info =
                 "SKY cart=" +
-                (sv.haveCart ? (int) sv.cartY : -1) +
-                " gap=" + (int) target +
-                (sv.haveGap ? "" : "?") +
-                " flap=" + ctl.flaps +
-                "\n" + ctl.debugText() +
-                "\n" + Link.state;
+                        (sv.haveCart ? (int) sv.cartY : -1) +
+                        " gap=" + (int) target +
+                        (sv.haveGap ? "" : "?") +
+                        " flap=" + ctl.flaps +
+                        "\n" + ctl.debugText() +
+                        "\n" + Link.state;
+    }
+
+    String listText() {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < NSLOT - 1; k++) {
+            sb.append(need[k] ? '1' : '0');
+        }
+        return sb.toString();
     }
 
     void process(Image im) {
@@ -306,6 +475,11 @@ public class CaptureService extends Service {
             skyStep(buf, rs, ps);
 
             return;
+        }
+
+        // চার্ট প্রতি ৪ ফ্রেমে একবার পড়ি
+        if ((frameNo++ & 3) == 0) {
+            readList(buf, rs, ps);
         }
 
         int[] cur = new int[gw * gh];
@@ -338,33 +512,43 @@ public class CaptureService extends Service {
 
             cartX = findCart(buf, rs, ps);
 
-            findBlobs(cur);
+            findBlobs(cur, buf, rs, ps);
+
+            tr.holdAfter = Bot.catchHold;
 
             int tg = tr.update(
                     bx, by, nb, now
             );
 
+            String flt =
+                    "\nFLT:" + (Bot.filter ? "ON" : "OFF")
+                            + " list=" + listText()
+                            + " m=" + lastSlot
+                            + "/" + (int) (lastSim * 100);
+
             if (tg > 0) {
 
                 int aim = Math.max(
                         150,
-                        Math.min(930, tg)
+                        Math.min(930, tg + Bot.catchBias)
                 );
 
                 Link.target = aim;
 
                 Bot.info =
                         "লক্ষ্য x=" + aim +
-                        " cart=" + cartX +
-                        " আইটেম=" + tr.nTracks +
-                        " গতি=" + (int) tr.vy +
-                        "\n" + Link.state;
+                                " cart=" + cartX +
+                                " আইটেম=" + tr.nTracks +
+                                " গতি=" + (int) tr.vy +
+                                flt +
+                                "\n" + Link.state;
 
             } else {
 
                 Bot.info =
                         "কিছু দেখছি না cart=" +
-                        cartX + "\n" + Link.state;
+                                cartX + flt +
+                                "\n" + Link.state;
             }
 
         } else if (!Bot.running) {
@@ -372,7 +556,8 @@ public class CaptureService extends Service {
             tr = new Tracker();
 
             Bot.info =
-                    "থেমে আছে\n" + Link.state;
+                    "থেমে আছে list=" + listText() +
+                            "\n" + Link.state;
         }
 
         ring[ringPos] = cur;
@@ -396,4 +581,3 @@ public class CaptureService extends Service {
         if (mp != null) mp.stop();
     }
 }
-
